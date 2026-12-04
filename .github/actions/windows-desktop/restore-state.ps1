@@ -2,8 +2,11 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $encrypted = Join-Path $env:RUNNER_TEMP 'windows-desktop-state-download\windows-desktop-state.enc'
+$readyFile = Join-Path $env:RUNNER_TEMP 'windows-desktop-ready'
 if (-not (Test-Path $encrypted)) {
   Write-Host 'No previous desktop files were found; starting with an empty user profile.'
+  New-Item -ItemType File -Force -Path $readyFile | Out-Null
+  Write-Host 'The desktop is ready.'
   return
 }
 
@@ -100,3 +103,6 @@ try {
 } finally {
   $zip.Dispose()
 }
+
+New-Item -ItemType File -Force -Path $readyFile | Out-Null
+Write-Host 'The desktop is ready.'

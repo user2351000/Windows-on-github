@@ -1,16 +1,38 @@
 const http = require("node:http");
+const fs = require("node:fs");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
 
 const port = 8090;
+const tunnelUrlFile = process.argv[4];
+const desktopReadyFile = process.argv[5];
+const tunnelStatusFile = process.argv[6];
 let stoppingNormally = false;
 const autoStopAt = Number(process.argv[3]);
 if (!Number.isSafeInteger(autoStopAt)) {
   throw new Error("The desktop auto-stop deadline is missing or invalid.");
 }
+if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile) {
+  throw new Error("The tunnel URL, desktop readiness, and tunnel status file paths are required.");
+}
+
+let tunnelOutput = "";
+let tunnelUrlWritten = false;
 const cloudflared = spawn(process.argv[2], ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], {
-  stdio: "inherit",
+  stdio: ["ignore", "pipe", "pipe"],
 });
+for (const stream of [cloudflared.stdout, cloudflared.stderr]) {
+  stream.on("data", (chunk) => {
+    const text = chunk.toString();
+    process.stdout.write(text);
+    tunnelOutput = (tunnelOutput + text).slice(-4096);
+    const match = tunnelOutput.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+    if (match && !tunnelUrlWritten) {
+      fs.writeFileSync(tunnelUrlFile, match[0], { flag: "wx" });
+      tunnelUrlWritten = true;
+    }
+  });
+}
 const autoStopTimer = setTimeout(() => {
   console.log("Automatically stopping the desktop session so its files can be saved.");
   stoppingNormally = true;
@@ -23,6 +45,12 @@ const server = http.createServer((request, response) => {
     response.end("Stopping the Windows desktop session.");
     stoppingNormally = true;
     cloudflared.kill();
+    return;
+  }
+
+  if (!fs.existsSync(desktopReadyFile)) {
+    response.writeHead(503, { "content-type": "text/plain; charset=utf-8", "retry-after": "10" });
+    response.end("The desktop is restoring its previous state. Please retry in a few minutes.");
     return;
   }
 
@@ -41,6 +69,11 @@ const server = http.createServer((request, response) => {
 });
 
 server.on("upgrade", (request, client, head) => {
+  if (!fs.existsSync(desktopReadyFile)) {
+    client.end("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 10\r\nConnection: close\r\n\r\n");
+    return;
+  }
+
   const upstream = net.connect(6901, "127.0.0.1", () => {
     const headers = Object.entries(request.headers)
       .map(([name, value]) => `${name}: ${value}`)
@@ -63,7 +96,9 @@ cloudflared.on("error", (error) => {
 });
 cloudflared.on("exit", (code) => {
   clearTimeout(autoStopTimer);
-  server.close(() => process.exit(stoppingNormally ? 0 : (code ?? 0)));
+  const exitCode = stoppingNormally ? 0 : (code ?? 0);
+  fs.writeFileSync(tunnelStatusFile, String(exitCode));
+  server.close(() => process.exit(exitCode));
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

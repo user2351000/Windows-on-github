@@ -42,6 +42,22 @@ runs:
         DESKTOP_STATE_ENCRYPTION_KEY: ${{ inputs.state-encryption-key }}
       run: node .github/actions/windows-desktop/state.js find
 
+    - name: Start desktop stream and publish link
+      shell: pwsh
+      env:
+        DESKTOP_BROWSER: ${{ inputs.browser }}
+        DESKTOP_PASSWORD: ${{ inputs.password }}
+        DESKTOP_PROFILE_DIR: ${{ inputs.profile-dir }}
+        DESKTOP_AUTO_STOP_AT: ${{ steps.auto-stop.outputs.deadline }}
+      run: ./.github/actions/windows-desktop/start.ps1 -Mode start
+
+    - name: Install Parsec host
+      if: inputs.parsec == 'true'
+      shell: pwsh
+      env:
+        DESKTOP_PASSWORD: ${{ inputs.password }}
+      run: ./.github/actions/windows-desktop/start.ps1 -Mode setup-parsec
+
     - name: Download previous desktop state
       if: steps.previous-state.outputs.run-id != ''
       uses: actions/download-artifact@v4
@@ -59,15 +75,26 @@ runs:
         DESKTOP_APPLICATION_DIRS: ${{ inputs.application-dirs }}
       run: ./.github/actions/windows-desktop/restore-state.ps1
 
-    - name: Start Windows desktop
+    - name: Launch browser
+      if: inputs.browser != ''
       shell: pwsh
       env:
         DESKTOP_BROWSER: ${{ inputs.browser }}
-        DESKTOP_PASSWORD: ${{ inputs.password }}
         DESKTOP_PROFILE_DIR: ${{ inputs.profile-dir }}
-        DESKTOP_PARSEC: ${{ inputs.parsec }}
-        DESKTOP_AUTO_STOP_AT: ${{ steps.auto-stop.outputs.deadline }}
-      run: ./.github/actions/windows-desktop/start.ps1
+      run: ./.github/actions/windows-desktop/start.ps1 -Mode open-browser
+
+    - name: Wait for desktop session
+      shell: pwsh
+      env:
+        DESKTOP_PROFILE_DIR: ${{ inputs.profile-dir }}
+      run: ./.github/actions/windows-desktop/start.ps1 -Mode wait
+
+    - name: Clean up desktop if startup failed
+      if: failure()
+      shell: pwsh
+      env:
+        DESKTOP_PROFILE_DIR: ${{ inputs.profile-dir }}
+      run: ./.github/actions/windows-desktop/start.ps1 -Mode cleanup
 
     - name: Archive desktop files
       shell: pwsh

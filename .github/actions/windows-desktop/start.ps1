@@ -1,3 +1,8 @@
+param(
+  [ValidateSet('start', 'setup-parsec', 'open-browser', 'wait', 'cleanup')]
+  [string]$Mode = 'start'
+)
+
 $ErrorActionPreference = 'Stop'
 
 $temp = $env:RUNNER_TEMP
@@ -19,6 +24,125 @@ function Wait-ForLocalPort([int]$Port, [string]$ServiceName) {
     }
   }
   throw "$ServiceName did not start listening on port $Port."
+}
+
+function Get-BrowserProfileDirectory {
+  if ($env:DESKTOP_PROFILE_DIR) {
+    return [System.IO.Path]::GetFullPath($env:DESKTOP_PROFILE_DIR)
+  }
+  return Join-Path $env:USERPROFILE 'ChromeProfile'
+}
+
+function Close-DesktopBrowser([string]$ProfileDirectory) {
+  if (-not $ProfileDirectory) {
+    return
+  }
+
+  $chromeProcesses = {
+    Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" |
+      Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($ProfileDirectory, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }
+  }
+
+  foreach ($chrome in (& $chromeProcesses)) {
+    $process = Get-Process -Id $chrome.ProcessId -ErrorAction SilentlyContinue
+    if ($process -and $process.MainWindowHandle -ne 0) {
+      $process.CloseMainWindow() | Out-Null
+    }
+  }
+
+  $shutdownDeadline = [DateTime]::UtcNow.AddSeconds(30)
+  do {
+    $remainingChromeProcesses = @(& $chromeProcesses)
+    if ($remainingChromeProcesses.Count -eq 0) {
+      break
+    }
+    Start-Sleep -Milliseconds 500
+  } while ([DateTime]::UtcNow -lt $shutdownDeadline)
+
+  foreach ($chrome in $remainingChromeProcesses) {
+    Stop-Process -Id $chrome.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+  $shutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $remainingChromeProcesses = @(& $chromeProcesses)
+    if ($remainingChromeProcesses.Count -eq 0) {
+      break
+    }
+    Start-Sleep -Milliseconds 250
+  } while ([DateTime]::UtcNow -lt $shutdownDeadline)
+  if ($remainingChromeProcesses.Count -gt 0) {
+    throw 'Chrome processes using the saved profile did not exit; refusing to archive an active profile.'
+  }
+}
+
+if ($Mode -eq 'setup-parsec') {
+  if (-not $env:DESKTOP_PASSWORD) {
+    throw 'A viewer password is required when starting the Parsec host.'
+  }
+  winget install --id Parsec.Parsec --exact --silent --scope machine --accept-source-agreements --accept-package-agreements
+  if ($LASTEXITCODE -ne 0) {
+    throw "Parsec installation failed with exit code $LASTEXITCODE."
+  }
+  $parsec = Join-Path $env:ProgramFiles 'Parsec\parsecd.exe'
+  if (-not (Test-Path $parsec)) {
+    throw "Parsec host executable was not found at $parsec."
+  }
+  Start-Process -FilePath $parsec
+  return
+}
+
+if ($Mode -eq 'open-browser') {
+  if ($env:DESKTOP_BROWSER) {
+    if ($env:DESKTOP_BROWSER -ne 'chrome') {
+      throw "Unsupported browser '$env:DESKTOP_BROWSER'. Only Chrome is supported."
+    }
+    $browserPath = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+    if (-not (Test-Path $browserPath)) {
+      throw "Chrome is not installed at $browserPath."
+    }
+    $profileDirectory = Get-BrowserProfileDirectory
+    New-Item -ItemType Directory -Force -Path $profileDirectory | Out-Null
+    Start-Process -FilePath $browserPath -ArgumentList @("--user-data-dir=`"$profileDirectory`"", 'https://duckduckgo.com/') | Out-Null
+  }
+  return
+}
+
+if ($Mode -eq 'wait' -or $Mode -eq 'cleanup') {
+  $processStateFile = Join-Path $temp 'windows-desktop-processes.json'
+  if (-not (Test-Path -LiteralPath $processStateFile)) {
+    if ($Mode -eq 'wait') {
+      throw 'Desktop process state was not found.'
+    }
+    return
+  }
+
+  $processState = Get-Content -LiteralPath $processStateFile -Raw | ConvertFrom-Json
+  $tunnelStatusFile = $processState.TunnelStatusFile
+  try {
+    if ($Mode -eq 'wait' -and $processState.TunnelProcessId) {
+      $tunnelProcess = Get-Process -Id $processState.TunnelProcessId -ErrorAction SilentlyContinue
+      if ($tunnelProcess) {
+        $tunnelProcess.WaitForExit()
+      }
+      if (-not $tunnelStatusFile -or -not (Test-Path -LiteralPath $tunnelStatusFile)) {
+        throw 'Desktop tunnel exited without reporting a status.'
+      }
+      $tunnelExitCode = [int](Get-Content -LiteralPath $tunnelStatusFile -Raw)
+      if ($tunnelExitCode -ne 0) {
+        throw "Desktop tunnel exited with code $tunnelExitCode."
+      }
+    }
+  } finally {
+    foreach ($processId in @($processState.TunnelProcessId, $processState.VoxlProcessId)) {
+      if ($processId) {
+        Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+      }
+    }
+    Close-DesktopBrowser $processState.BrowserProfileDirectory
+    Remove-Item -LiteralPath $processStateFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $temp 'windows-desktop-ready') -Force -ErrorAction SilentlyContinue
+  }
+  return
 }
 
 Add-Type -TypeDefinition @'
@@ -158,23 +282,6 @@ if ($displayResult.Width -ne 1500 -or $displayResult.Height -ne 937) {
   Write-Warning "The requested 1500x937 display mode is unavailable; using $($displayResult.Width)x$($displayResult.Height)."
 }
 
-if ($env:DESKTOP_PARSEC -eq 'true') {
-  if (-not $env:DESKTOP_PASSWORD) {
-    throw 'A viewer password is required when starting the Parsec host.'
-  }
-
-  winget install --id Parsec.Parsec --exact --silent --scope machine --accept-source-agreements --accept-package-agreements
-  if ($LASTEXITCODE -ne 0) {
-    throw "Parsec installation failed with exit code $LASTEXITCODE."
-  }
-
-  $parsec = Join-Path $env:ProgramFiles 'Parsec\parsecd.exe'
-  if (-not (Test-Path $parsec)) {
-    throw "Parsec host executable was not found at $parsec."
-  }
-  Start-Process -FilePath $parsec
-}
-
 Invoke-WebRequest `
   -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' `
   -OutFile $cloudflared
@@ -186,14 +293,22 @@ if ($actualVoxlSha256 -ne $voxlSha256) {
   throw "The downloaded voxl.exe checksum did not match the pinned v$voxlVersion release."
 }
 
-$browserProfileDir = $null
 if ($env:DESKTOP_PASSWORD) {
   $env:VOXL_PASSWORD = $env:DESKTOP_PASSWORD
 } else {
   Remove-Item Env:VOXL_PASSWORD -ErrorAction SilentlyContinue
 }
 
+$processStateFile = Join-Path $temp 'windows-desktop-processes.json'
+$tunnelUrlFile = Join-Path $temp 'windows-desktop-tunnel-url'
+$desktopReadyFile = Join-Path $temp 'windows-desktop-ready'
+$tunnelStatusFile = Join-Path $temp 'windows-desktop-tunnel-status'
+$stdoutLog = Join-Path $temp 'windows-desktop-tunnel.stdout.log'
+$stderrLog = Join-Path $temp 'windows-desktop-tunnel.stderr.log'
+Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $stdoutLog, $stderrLog) -Force -ErrorAction SilentlyContinue
+
 $voxlProcess = $null
+$tunnelProcess = $null
 try {
   $voxlArgs = @('--addr=127.0.0.1', '--port=6901', '--allowed-hosts=*', '--audio-enabled=false')
   $voxlProcess = Start-Process -FilePath $voxl -ArgumentList $voxlArgs -PassThru -NoNewWindow
@@ -202,71 +317,74 @@ try {
     throw "voxl exited with code $($voxlProcess.ExitCode)."
   }
 
-  $browser = $env:DESKTOP_BROWSER
   $browserPath = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-  if ($browser) {
-    if ($browser -ne 'chrome') {
-      throw "Unsupported browser '$browser'. Only Chrome is supported."
-    }
-    if (-not (Test-Path $browserPath)) {
-      throw "Chrome is not installed at $browserPath."
-    }
-    $browserArgs = @()
-    $browserProfileDir = if ($env:DESKTOP_PROFILE_DIR) {
-      [System.IO.Path]::GetFullPath($env:DESKTOP_PROFILE_DIR)
-    } else {
-      Join-Path $env:USERPROFILE 'ChromeProfile'
-    }
-    New-Item -ItemType Directory -Force -Path $browserProfileDir | Out-Null
-    $browserArgs += "--user-data-dir=`"$browserProfileDir`""
-    $browserArgs += 'https://duckduckgo.com/'
-    Start-Process -FilePath $browserPath -ArgumentList $browserArgs | Out-Null
+  if ($env:DESKTOP_BROWSER -and $env:DESKTOP_BROWSER -ne 'chrome') {
+    throw "Unsupported browser '$env:DESKTOP_BROWSER'. Only Chrome is supported."
+  }
+  if ($env:DESKTOP_BROWSER -and -not (Test-Path $browserPath)) {
+    throw "Chrome is not installed at $browserPath."
   }
 
-  node .github/actions/windows-desktop/start.js $cloudflared $env:DESKTOP_AUTO_STOP_AT
-  if ($LASTEXITCODE -ne 0) {
-    throw "Desktop tunnel exited with code $LASTEXITCODE."
+  $startScript = Join-Path (Get-Location) '.github/actions/windows-desktop/start.js'
+  $nodeArgs = @(
+    "`"$startScript`"",
+    "`"$cloudflared`"",
+    $env:DESKTOP_AUTO_STOP_AT,
+    "`"$tunnelUrlFile`"",
+    "`"$desktopReadyFile`"",
+    "`"$tunnelStatusFile`""
+  )
+  $tunnelProcess = Start-Process `
+    -FilePath 'node' `
+    -ArgumentList $nodeArgs `
+    -PassThru `
+    -WindowStyle Hidden `
+    -RedirectStandardOutput $stdoutLog `
+    -RedirectStandardError $stderrLog
+
+  $startupDeadline = [DateTime]::UtcNow.AddSeconds(60)
+  $tunnelUrl = $null
+  do {
+    if ($tunnelProcess.HasExited) {
+      $stdout = Get-Content -LiteralPath $stdoutLog -Raw -ErrorAction SilentlyContinue
+      $stderr = Get-Content -LiteralPath $stderrLog -Raw -ErrorAction SilentlyContinue
+      throw "Desktop tunnel exited during startup with code $($tunnelProcess.ExitCode). $stdout $stderr"
+    }
+    if (Test-Path -LiteralPath $tunnelUrlFile) {
+      $tunnelUrl = (Get-Content -LiteralPath $tunnelUrlFile -Raw).Trim()
+      if ($tunnelUrl) {
+        break
+      }
+    }
+    Start-Sleep -Milliseconds 500
+  } while ([DateTime]::UtcNow -lt $startupDeadline)
+
+  if (-not $tunnelUrl) {
+    $stdout = Get-Content -LiteralPath $stdoutLog -Raw -ErrorAction SilentlyContinue
+    $stderr = Get-Content -LiteralPath $stderrLog -Raw -ErrorAction SilentlyContinue
+    throw "The desktop link was not generated within 60 seconds. $stdout $stderr"
   }
+
+  $browserProfileDirectory = $null
+  if ($env:DESKTOP_BROWSER) {
+    $browserProfileDirectory = Get-BrowserProfileDirectory
+  }
+  [pscustomobject]@{
+    TunnelProcessId = $tunnelProcess.Id
+    VoxlProcessId = $voxlProcess.Id
+    BrowserProfileDirectory = $browserProfileDirectory
+    TunnelStatusFile = $tunnelStatusFile
+  } | ConvertTo-Json | Set-Content -LiteralPath $processStateFile -Encoding utf8
+
+  Write-Host "Desktop URL: $tunnelUrl"
+  Write-Host 'The link is live; requests will be enabled after previous desktop state restoration completes.'
 } finally {
-  if ($voxlProcess -and -not $voxlProcess.HasExited) {
-    Stop-Process -Id $voxlProcess.Id -Force -ErrorAction SilentlyContinue
-  }
-
-  if ($browserProfileDir) {
-    $chromeProcesses = {
-      Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($browserProfileDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }
+  if (-not (Test-Path -LiteralPath $processStateFile)) {
+    if ($tunnelProcess -and -not $tunnelProcess.HasExited) {
+      Stop-Process -Id $tunnelProcess.Id -Force -ErrorAction SilentlyContinue
     }
-
-    foreach ($chrome in (& $chromeProcesses)) {
-      $process = Get-Process -Id $chrome.ProcessId -ErrorAction SilentlyContinue
-      if ($process -and $process.MainWindowHandle -ne 0) {
-        $process.CloseMainWindow() | Out-Null
-      }
-    }
-
-    $shutdownDeadline = [DateTime]::UtcNow.AddSeconds(30)
-    do {
-      $remainingChromeProcesses = @(& $chromeProcesses)
-      if ($remainingChromeProcesses.Count -eq 0) {
-        break
-      }
-      Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $shutdownDeadline)
-
-    foreach ($chrome in $remainingChromeProcesses) {
-      Stop-Process -Id $chrome.ProcessId -Force -ErrorAction SilentlyContinue
-    }
-    $shutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
-    do {
-      $remainingChromeProcesses = @(& $chromeProcesses)
-      if ($remainingChromeProcesses.Count -eq 0) {
-        break
-      }
-      Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $shutdownDeadline)
-    if ($remainingChromeProcesses.Count -gt 0) {
-      throw 'Chrome processes using the saved profile did not exit; refusing to archive an active profile.'
+    if ($voxlProcess -and -not $voxlProcess.HasExited) {
+      Stop-Process -Id $voxlProcess.Id -Force -ErrorAction SilentlyContinue
     }
   }
 }
