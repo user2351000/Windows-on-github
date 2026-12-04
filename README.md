@@ -6,13 +6,15 @@
 3. ワークフローを実行し、ログに表示されたDesktopのURLを開く
 4. `x` または `x/` をアドレスバーに入力してセッションを停止する
 
-各ワークフローは `windows-latest` runner 上で 1500×937 の Windows デスクトップを起動し、noVNC と Cloudflare Tunnel 経由でブラウザーから接続します。runner がこの解像度に対応していない場合は、利用可能な近い解像度にフォールバックします。通常のワークフローには VNC パスワードがありません。`Windows Desktop Password` では ASCII 英数字1〜8文字の VNC パスワードを指定できます。
+各ワークフローは `windows-latest` runner 上で 1500×937 の Windows デスクトップを起動し、voxl と Cloudflare Tunnel 経由でブラウザーから接続します。voxl はWindowsの画面を直接キャプチャし、H.264/WebCodecsで配信します。runner がこの解像度に対応していない場合は、利用可能な近い解像度にフォールバックします。通常のワークフローでは、ログに出るCloudflare URLを開き、voxlのログイン画面にActionsログ内の生成済みトークンを入力します。`Windows Desktop Password` ではブラウザー認証用パスワードを指定できます。
+
+voxlは専用の[Windowsビルドリポジトリ](https://github.com/user2351000/voxl-windows-builds)で一度ビルドした実行ファイルを使うため、各デスクトップ起動時にRustやC++依存関係をビルドしません。上流のベンチマークではnoVNCより高いフレームレートと低い遅延が報告されていますが、実際の体感はrunnerやネットワーク、Cloudflare Tunnelの経路にも左右されます。
 
 ブラウザーを起動するワークフローは Chrome のみです。`AI Desktop Apps` ワークフローでは Visual Studio Code for Windows、ChatGPT for Windows、Claude Desktop をインストールしてからデスクトップを起動します。
 
-## noVNCで日本語を入力する
+## voxlで日本語を入力する
 
-起動時間を短くするため、Windowsの日本語言語機能やMicrosoft IMEはインストールしません。日本語はnoVNCツールバーのClipboardボタンから入力・貼り付けてください。クリップボードの内容を送り、貼り付け先で`Ctrl`+`V`を押します。
+起動時間を短くするため、Windowsの日本語言語機能やMicrosoft IMEはインストールしません。日本語はvoxlのClipboard機能から入力・貼り付けてください。クリップボードの内容を送り、貼り付け先で`Ctrl`+`V`を押します。
 
 ## デスクトップデータの引き継ぎ
 

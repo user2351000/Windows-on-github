@@ -6,7 +6,7 @@ inputs:
     required: false
     default: ''
   password:
-    description: Optional VNC password (TightVNC supports up to 8 characters)
+    description: Optional password for voxl browser sign-in
     required: false
     default: ''
   profile-dir:

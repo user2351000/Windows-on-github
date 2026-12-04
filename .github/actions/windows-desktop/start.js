@@ -26,14 +26,8 @@ const server = http.createServer((request, response) => {
     return;
   }
 
-  if (request.url === "/" || request.url === "/index.html") {
-    response.writeHead(302, { location: "/vnc.html?autoconnect=true&resize=remote&path=websockify" });
-    response.end();
-    return;
-  }
-
   const upstream = http.request(
-    { host: "127.0.0.1", port: 6080, path: request.url, method: request.method, headers: request.headers },
+    { host: "127.0.0.1", port: 6901, path: request.url, method: request.method, headers: request.headers },
     (upstreamResponse) => {
       response.writeHead(upstreamResponse.statusCode, upstreamResponse.headers);
       upstreamResponse.pipe(response);
@@ -47,7 +41,7 @@ const server = http.createServer((request, response) => {
 });
 
 server.on("upgrade", (request, client, head) => {
-  const upstream = net.connect(6080, "127.0.0.1", () => {
+  const upstream = net.connect(6901, "127.0.0.1", () => {
     const headers = Object.entries(request.headers)
       .map(([name, value]) => `${name}: ${value}`)
       .join("\r\n");
