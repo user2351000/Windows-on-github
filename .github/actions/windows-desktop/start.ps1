@@ -398,6 +398,18 @@ try {
     throw "The desktop link was not generated within 60 seconds. $stdout $stderr"
   }
 
+  if (-not $env:DESKTOP_PASSWORD) {
+    $voxlOutput = @(
+      Get-Content -LiteralPath $voxlStdoutLog -Raw -ErrorAction SilentlyContinue
+      Get-Content -LiteralPath $voxlStderrLog -Raw -ErrorAction SilentlyContinue
+    ) -join "`n"
+    $tokenMatch = [regex]::Match($voxlOutput, 'https?://127\.0\.0\.1:6901/\?token=([^\s&]+)')
+    if (-not $tokenMatch.Success) {
+      throw 'voxl did not provide its generated login token.'
+    }
+    $tunnelUrl = "$tunnelUrl/?token=$([System.Uri]::EscapeDataString($tokenMatch.Groups[1].Value))"
+  }
+
   $browserProfileDirectory = $null
   if ($env:DESKTOP_BROWSER) {
     $browserProfileDirectory = Get-BrowserProfileDirectory

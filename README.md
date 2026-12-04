@@ -6,7 +6,7 @@
 3. ワークフローを実行し、ログに表示されたDesktopのURLを開く
 4. `x` または `x/` をアドレスバーに入力してセッションを停止する
 
-各ワークフローは `windows-latest` runner 上で 1500×937 の Windows デスクトップを起動し、voxl と localhost.run のSSHトンネル経由でブラウザーから接続します。voxl はWindowsの画面を直接キャプチャし、H.264/WebCodecsで配信します。runner がこの解像度に対応していない場合は、利用可能な近い解像度にフォールバックします。localhost.run URLは前回データの復元前にログへ出るため、ログに「The desktop is ready.」が表示されてからURLを開いてください。通常のワークフローでは、voxlのログイン画面にActionsログ内の生成済みトークンを入力します。`Windows Desktop Password` ではブラウザー認証用パスワードを指定できます。
+各ワークフローは `windows-latest` runner 上で 1500×937 の Windows デスクトップを起動し、voxl と localhost.run のSSHトンネル経由でブラウザーから接続します。voxl はWindowsの画面を直接キャプチャし、H.264/WebCodecsで配信します。runner がこの解像度に対応していない場合は、利用可能な近い解像度にフォールバックします。localhost.run URLは前回データの復元前にログへ出るため、ログに「The desktop is ready.」が表示されてからURLを開いてください。通常のワークフローでは、URLにログイン用トークンが含まれます。URLを知っている人はデスクトップにアクセスできるため、Actionsログの閲覧権限に注意してください。`Windows Desktop Password` ワークフローでは、指定したパスワードをブラウザー認証に使用します。
 
 voxlは専用の[Windowsビルドリポジトリ](https://github.com/user2351000/voxl-windows-builds)で一度ビルドした実行ファイルを使うため、各デスクトップ起動時にRustやC++依存関係をビルドしません。上流のベンチマークではnoVNCより高いフレームレートと低い遅延が報告されていますが、実際の体感はrunnerやネットワーク、localhost.runの共有帯域にも左右されます。無料トンネルは一時ドメインと共有帯域を使い、URLの継続性や速度は保証されません。
 
