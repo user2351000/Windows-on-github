@@ -21,7 +21,15 @@ if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile || !knownHostsFile 
 let tunnelStdout = "";
 let tunnelStderr = "";
 let tunnelDiagnostic = "";
+let tunnelUrlCandidate = "";
+let tunnelForwardReady = false;
 let tunnelUrlWritten = false;
+const publishTunnelUrl = () => {
+  if (tunnelUrlCandidate && tunnelForwardReady && !tunnelUrlWritten) {
+    fs.writeFileSync(tunnelUrlFile, tunnelUrlCandidate, { flag: "wx" });
+    tunnelUrlWritten = true;
+  }
+};
 const ssh = spawn(process.argv[2], [
   "-T",
   "-v",
@@ -56,13 +64,16 @@ for (const stream of [ssh.stdout, ssh.stderr]) {
       tunnelStdout = (tunnelStdout + text).slice(-4096);
     } else {
       tunnelStderr = (tunnelStderr + text).slice(-4096);
+      if (/remote forward success for:/i.test(tunnelStderr)) {
+        tunnelForwardReady = true;
+      }
     }
     const streamOutput = stream === ssh.stdout ? tunnelStdout : tunnelStderr;
     const match = streamOutput.match(/https:\/\/(?:[a-z0-9-]+\.)+lhr\.life\b/i);
-    if (match && !tunnelUrlWritten) {
-      fs.writeFileSync(tunnelUrlFile, match[0], { flag: "wx" });
-      tunnelUrlWritten = true;
+    if (match && !tunnelUrlCandidate) {
+      tunnelUrlCandidate = match[0];
     }
+    publishTunnelUrl();
     tunnelDiagnostic = (tunnelDiagnostic + text).slice(-4096);
     fs.writeFileSync(tunnelDiagnosticFile, tunnelDiagnostic);
   });
