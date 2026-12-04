@@ -305,7 +305,8 @@ $voxlStdoutLog = Join-Path $temp 'windows-desktop-voxl.stdout.log'
 $voxlStderrLog = Join-Path $temp 'windows-desktop-voxl.stderr.log'
 $stdoutLog = Join-Path $temp 'windows-desktop-tunnel.stdout.log'
 $stderrLog = Join-Path $temp 'windows-desktop-tunnel.stderr.log'
-Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $knownHostsFile, $scanKeyFile, $voxlStdoutLog, $voxlStderrLog, $stdoutLog, $stderrLog) -Force -ErrorAction SilentlyContinue
+$tunnelDiagnosticFile = Join-Path $temp 'windows-desktop-tunnel-diagnostic.log'
+Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $knownHostsFile, $scanKeyFile, $voxlStdoutLog, $voxlStderrLog, $stdoutLog, $stderrLog, $tunnelDiagnosticFile) -Force -ErrorAction SilentlyContinue
 
 $voxlProcess = $null
 $tunnelProcess = $null
@@ -365,7 +366,8 @@ try {
     "`"$tunnelUrlFile`"",
     "`"$desktopReadyFile`"",
     "`"$tunnelStatusFile`"",
-    "`"$knownHostsFile`""
+    "`"$knownHostsFile`"",
+    "`"$tunnelDiagnosticFile`""
   )
   $tunnelProcess = Start-Process `
     -FilePath 'node' `
@@ -381,7 +383,8 @@ try {
     if ($tunnelProcess.HasExited) {
       $stdout = Get-Content -LiteralPath $stdoutLog -Raw -ErrorAction SilentlyContinue
       $stderr = Get-Content -LiteralPath $stderrLog -Raw -ErrorAction SilentlyContinue
-      throw "Desktop tunnel exited during startup with code $($tunnelProcess.ExitCode). $stdout $stderr"
+      $tunnelOutput = Get-Content -LiteralPath $tunnelDiagnosticFile -Raw -ErrorAction SilentlyContinue
+      throw "Desktop tunnel exited during startup with code $($tunnelProcess.ExitCode). $stdout $stderr $tunnelOutput"
     }
     if (Test-Path -LiteralPath $tunnelUrlFile) {
       $tunnelUrl = (Get-Content -LiteralPath $tunnelUrlFile -Raw).Trim()
@@ -395,7 +398,11 @@ try {
   if (-not $tunnelUrl) {
     $stdout = Get-Content -LiteralPath $stdoutLog -Raw -ErrorAction SilentlyContinue
     $stderr = Get-Content -LiteralPath $stderrLog -Raw -ErrorAction SilentlyContinue
-    throw "The desktop link was not generated within 60 seconds. $stdout $stderr"
+    $tunnelOutput = Get-Content -LiteralPath $tunnelDiagnosticFile -Raw -ErrorAction SilentlyContinue
+    if (-not $tunnelOutput) {
+      $tunnelOutput = 'SSH produced no output.'
+    }
+    throw "The desktop link was not generated within 60 seconds. $stdout $stderr SSH output: $tunnelOutput"
   }
 
   if (-not $env:DESKTOP_PASSWORD) {

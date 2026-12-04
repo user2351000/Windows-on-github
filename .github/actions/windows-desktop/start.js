@@ -8,21 +8,25 @@ const tunnelUrlFile = process.argv[4];
 const desktopReadyFile = process.argv[5];
 const tunnelStatusFile = process.argv[6];
 const knownHostsFile = process.argv[7];
+const tunnelDiagnosticFile = process.argv[8];
 let stoppingNormally = false;
 const autoStopAt = Number(process.argv[3]);
 if (!Number.isSafeInteger(autoStopAt)) {
   throw new Error("The desktop auto-stop deadline is missing or invalid.");
 }
-if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile || !knownHostsFile) {
-  throw new Error("The tunnel URL, desktop readiness, tunnel status, and SSH known-hosts paths are required.");
+if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile || !knownHostsFile || !tunnelDiagnosticFile) {
+  throw new Error("The tunnel URL, desktop readiness, tunnel status, SSH known-hosts, and tunnel diagnostic paths are required.");
 }
 
 let tunnelOutput = "";
 let tunnelUrlWritten = false;
 const ssh = spawn(process.argv[2], [
   "-T",
+  "-v",
   "-o",
   "BatchMode=yes",
+  "-o",
+  "ConnectTimeout=15",
   "-o",
   "ExitOnForwardFailure=yes",
   "-o",
@@ -43,6 +47,7 @@ for (const stream of [ssh.stdout, ssh.stderr]) {
   stream.on("data", (chunk) => {
     const text = chunk.toString();
     tunnelOutput = (tunnelOutput + text).slice(-4096);
+    fs.writeFileSync(tunnelDiagnosticFile, tunnelOutput);
     const match = tunnelOutput.match(/https:\/\/(?:[a-z0-9-]+\.)+lhr\.life\b/i);
     if (match && !tunnelUrlWritten) {
       fs.writeFileSync(tunnelUrlFile, match[0], { flag: "wx" });
