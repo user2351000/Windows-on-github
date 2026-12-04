@@ -43,7 +43,7 @@ for (const stream of [ssh.stdout, ssh.stderr]) {
   stream.on("data", (chunk) => {
     const text = chunk.toString();
     tunnelOutput = (tunnelOutput + text).slice(-4096);
-    const match = tunnelOutput.match(/https:\/\/[a-z0-9-]+\.lhr\.life\b/i);
+    const match = tunnelOutput.match(/https:\/\/(?:[a-z0-9-]+\.)+lhr\.life\b/i);
     if (match && !tunnelUrlWritten) {
       fs.writeFileSync(tunnelUrlFile, match[0], { flag: "wx" });
       tunnelUrlWritten = true;
