@@ -125,11 +125,17 @@ if ($Mode -eq 'wait' -or $Mode -eq 'cleanup') {
         $tunnelProcess.WaitForExit()
       }
       if (-not $tunnelStatusFile -or -not (Test-Path -LiteralPath $tunnelStatusFile)) {
-        throw 'Desktop tunnel exited without reporting a status.'
+        $stdoutLog = Get-Content -LiteralPath (Join-Path $temp 'windows-desktop-tunnel.stdout.log') -Raw -ErrorAction SilentlyContinue
+        $stderrLog = Get-Content -LiteralPath (Join-Path $temp 'windows-desktop-tunnel.stderr.log') -Raw -ErrorAction SilentlyContinue
+        $tunnelDiagnosticFile = Join-Path $temp 'windows-desktop-tunnel-diagnostic.log'
+        $tunnelDiagnostic = Get-Content -LiteralPath $tunnelDiagnosticFile -Raw -ErrorAction SilentlyContinue
+        throw "Desktop tunnel exited without reporting a status. Node stdout: $stdoutLog Node stderr: $stderrLog SSH output: $tunnelDiagnostic"
       }
       $tunnelExitCode = [int](Get-Content -LiteralPath $tunnelStatusFile -Raw)
       if ($tunnelExitCode -ne 0) {
-        throw "Desktop tunnel exited with code $tunnelExitCode."
+        $tunnelDiagnosticFile = Join-Path $temp 'windows-desktop-tunnel-diagnostic.log'
+        $tunnelDiagnostic = Get-Content -LiteralPath $tunnelDiagnosticFile -Raw -ErrorAction SilentlyContinue
+        throw "Desktop tunnel exited with code $tunnelExitCode. SSH output: $tunnelDiagnostic"
       }
     }
   } finally {

@@ -133,16 +133,24 @@ server.on("upgrade", (request, client, head) => {
 
 server.listen(port, "127.0.0.1");
 
-ssh.on("error", (error) => {
-  console.error(`Could not start the localhost.run SSH tunnel: ${error.message}`);
+let tunnelExitHandled = false;
+const finishTunnel = (exitCode) => {
+  if (tunnelExitHandled) {
+    return;
+  }
+  tunnelExitHandled = true;
   clearTimeout(autoStopTimer);
-  server.close(() => process.exit(1));
-});
-ssh.on("exit", (code) => {
-  clearTimeout(autoStopTimer);
-  const exitCode = stoppingNormally ? 0 : (code ?? 0);
   fs.writeFileSync(tunnelStatusFile, String(exitCode));
   server.close(() => process.exit(exitCode));
+};
+
+ssh.on("error", (error) => {
+  console.error(`Could not start the localhost.run SSH tunnel: ${error.message}`);
+  finishTunnel(1);
+});
+ssh.on("exit", (code) => {
+  const exitCode = stoppingNormally ? 0 : (code ?? 1);
+  finishTunnel(exitCode);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
