@@ -42,7 +42,6 @@ const ssh = spawn(process.argv[2], [
 for (const stream of [ssh.stdout, ssh.stderr]) {
   stream.on("data", (chunk) => {
     const text = chunk.toString();
-    process.stdout.write(text);
     tunnelOutput = (tunnelOutput + text).slice(-4096);
     const match = tunnelOutput.match(/https:\/\/[a-z0-9-]+\.lhr\.life\b/i);
     if (match && !tunnelUrlWritten) {
@@ -52,7 +51,6 @@ for (const stream of [ssh.stdout, ssh.stderr]) {
   });
 }
 const autoStopTimer = setTimeout(() => {
-  console.log("Automatically stopping the desktop session so its files can be saved.");
   stoppingNormally = true;
   ssh.kill();
 }, Math.max(0, autoStopAt - Date.now()));

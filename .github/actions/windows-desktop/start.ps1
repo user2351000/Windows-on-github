@@ -281,9 +281,6 @@ $displayResult = [DesktopDisplay]::SetResolution(1500, 937)
 if ($displayResult.Result -ne 0) {
   throw "Could not set the desktop resolution to 1500x937 or any supported fallback (display change result $($displayResult.Result))."
 }
-if ($displayResult.Width -ne 1500 -or $displayResult.Height -ne 937) {
-  Write-Warning "The requested 1500x937 display mode is unavailable; using $($displayResult.Width)x$($displayResult.Height)."
-}
 
 $voxlRelease = "https://github.com/user2351000/voxl-windows-builds/releases/download/voxl-v$voxlVersion"
 Invoke-WebRequest -Uri "$voxlRelease/voxl.exe" -OutFile $voxl
@@ -304,18 +301,22 @@ $desktopReadyFile = Join-Path $temp 'windows-desktop-ready'
 $tunnelStatusFile = Join-Path $temp 'windows-desktop-tunnel-status'
 $knownHostsFile = Join-Path $temp 'localhost-run-known-hosts'
 $scanKeyFile = Join-Path $temp 'localhost-run-host-key.pub'
+$voxlStdoutLog = Join-Path $temp 'windows-desktop-voxl.stdout.log'
+$voxlStderrLog = Join-Path $temp 'windows-desktop-voxl.stderr.log'
 $stdoutLog = Join-Path $temp 'windows-desktop-tunnel.stdout.log'
 $stderrLog = Join-Path $temp 'windows-desktop-tunnel.stderr.log'
-Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $knownHostsFile, $scanKeyFile, $stdoutLog, $stderrLog) -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $knownHostsFile, $scanKeyFile, $voxlStdoutLog, $voxlStderrLog, $stdoutLog, $stderrLog) -Force -ErrorAction SilentlyContinue
 
 $voxlProcess = $null
 $tunnelProcess = $null
 try {
   $voxlArgs = @('--addr=127.0.0.1', '--port=6901', '--allowed-hosts=*', '--audio-enabled=false')
-  $voxlProcess = Start-Process -FilePath $voxl -ArgumentList $voxlArgs -PassThru -NoNewWindow
+  $voxlProcess = Start-Process -FilePath $voxl -ArgumentList $voxlArgs -PassThru -NoNewWindow -RedirectStandardOutput $voxlStdoutLog -RedirectStandardError $voxlStderrLog
   Wait-ForLocalPort -Port 6901 -ServiceName 'voxl'
   if ($voxlProcess.HasExited) {
-    throw "voxl exited with code $($voxlProcess.ExitCode)."
+    $stdout = Get-Content -LiteralPath $voxlStdoutLog -Raw -ErrorAction SilentlyContinue
+    $stderr = Get-Content -LiteralPath $voxlStderrLog -Raw -ErrorAction SilentlyContinue
+    throw "voxl exited with code $($voxlProcess.ExitCode). $stdout $stderr"
   }
 
   $browserPath = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
@@ -409,8 +410,7 @@ try {
     KnownHostsFile = $knownHostsFile
   } | ConvertTo-Json | Set-Content -LiteralPath $processStateFile -Encoding utf8
 
-  Write-Host "Desktop URL: $tunnelUrl"
-  Write-Host 'The link is live; requests will be enabled after previous desktop state restoration completes.'
+  Write-Host $tunnelUrl
 } finally {
   if (-not (Test-Path -LiteralPath $processStateFile)) {
     if ($tunnelProcess -and -not $tunnelProcess.HasExited) {
