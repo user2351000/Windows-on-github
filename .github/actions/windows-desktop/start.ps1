@@ -7,7 +7,6 @@ $ErrorActionPreference = 'Stop'
 
 $temp = $env:RUNNER_TEMP
 $voxl = Join-Path $temp 'voxl.exe'
-$cloudflared = Join-Path $temp 'cloudflared.exe'
 $voxlVersion = '0.4.1'
 $voxlSha256 = 'af8ce592d4a0eeca1dee8f55be9ed2165c3e942aac277cdde16e09ba783c7fee'
 
@@ -118,6 +117,7 @@ if ($Mode -eq 'wait' -or $Mode -eq 'cleanup') {
 
   $processState = Get-Content -LiteralPath $processStateFile -Raw | ConvertFrom-Json
   $tunnelStatusFile = $processState.TunnelStatusFile
+  $knownHostsFile = $processState.KnownHostsFile
   try {
     if ($Mode -eq 'wait' -and $processState.TunnelProcessId) {
       $tunnelProcess = Get-Process -Id $processState.TunnelProcessId -ErrorAction SilentlyContinue
@@ -141,6 +141,9 @@ if ($Mode -eq 'wait' -or $Mode -eq 'cleanup') {
     Close-DesktopBrowser $processState.BrowserProfileDirectory
     Remove-Item -LiteralPath $processStateFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $temp 'windows-desktop-ready') -Force -ErrorAction SilentlyContinue
+    if ($knownHostsFile) {
+      Remove-Item -LiteralPath $knownHostsFile -Force -ErrorAction SilentlyContinue
+    }
   }
   return
 }
@@ -282,10 +285,6 @@ if ($displayResult.Width -ne 1500 -or $displayResult.Height -ne 937) {
   Write-Warning "The requested 1500x937 display mode is unavailable; using $($displayResult.Width)x$($displayResult.Height)."
 }
 
-Invoke-WebRequest `
-  -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' `
-  -OutFile $cloudflared
-
 $voxlRelease = "https://github.com/user2351000/voxl-windows-builds/releases/download/voxl-v$voxlVersion"
 Invoke-WebRequest -Uri "$voxlRelease/voxl.exe" -OutFile $voxl
 $actualVoxlSha256 = (Get-FileHash -Path $voxl -Algorithm SHA256).Hash
@@ -303,9 +302,11 @@ $processStateFile = Join-Path $temp 'windows-desktop-processes.json'
 $tunnelUrlFile = Join-Path $temp 'windows-desktop-tunnel-url'
 $desktopReadyFile = Join-Path $temp 'windows-desktop-ready'
 $tunnelStatusFile = Join-Path $temp 'windows-desktop-tunnel-status'
+$knownHostsFile = Join-Path $temp 'localhost-run-known-hosts'
+$scanKeyFile = Join-Path $temp 'localhost-run-host-key.pub'
 $stdoutLog = Join-Path $temp 'windows-desktop-tunnel.stdout.log'
 $stderrLog = Join-Path $temp 'windows-desktop-tunnel.stderr.log'
-Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $stdoutLog, $stderrLog) -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath @($processStateFile, $tunnelUrlFile, $desktopReadyFile, $tunnelStatusFile, $knownHostsFile, $scanKeyFile, $stdoutLog, $stderrLog) -Force -ErrorAction SilentlyContinue
 
 $voxlProcess = $null
 $tunnelProcess = $null
@@ -325,14 +326,45 @@ try {
     throw "Chrome is not installed at $browserPath."
   }
 
+  $ssh = (Get-Command ssh.exe -ErrorAction Stop).Source
+  $sshDirectory = Split-Path -Parent $ssh
+  $sshKeyscan = Join-Path $sshDirectory 'ssh-keyscan.exe'
+  $sshKeygen = Join-Path $sshDirectory 'ssh-keygen.exe'
+  if (-not (Test-Path $sshKeyscan) -or -not (Test-Path $sshKeygen)) {
+    throw 'The Windows OpenSSH client, ssh-keyscan, and ssh-keygen are required for localhost.run.'
+  }
+
+  $scannedHostKeys = @(& $sshKeyscan -p 22 -t ed25519 localhost.run 2>$null)
+  if ($LASTEXITCODE -ne 0 -or $scannedHostKeys.Count -eq 0) {
+    throw 'Could not retrieve the localhost.run SSH host key.'
+  }
+  $trustedHostKeys = @()
+  foreach ($hostKey in $scannedHostKeys) {
+    $hostKeyFields = @($hostKey -split '\s+')
+    if ($hostKeyFields.Count -lt 3) {
+      continue
+    }
+    "$($hostKeyFields[1]) $($hostKeyFields[2])" | Set-Content -LiteralPath $scanKeyFile -Encoding ascii
+    $fingerprint = & $sshKeygen -lf $scanKeyFile -E sha256 2>$null
+    if ($LASTEXITCODE -eq 0 -and $fingerprint -match 'SHA256:pG6qrBxubYfWa1Zadu/V0NUgjEDiBds/7e2xzte/QNM') {
+      $trustedHostKeys += $hostKey
+    }
+  }
+  if ($trustedHostKeys.Count -eq 0) {
+    throw 'The localhost.run SSH host key did not match its published ED25519 fingerprint.'
+  }
+  $trustedHostKeys | Set-Content -LiteralPath $knownHostsFile -Encoding ascii
+  Remove-Item -LiteralPath $scanKeyFile -Force -ErrorAction SilentlyContinue
+
   $startScript = Join-Path (Get-Location) '.github/actions/windows-desktop/start.js'
   $nodeArgs = @(
     "`"$startScript`"",
-    "`"$cloudflared`"",
+    "`"$ssh`"",
     $env:DESKTOP_AUTO_STOP_AT,
     "`"$tunnelUrlFile`"",
     "`"$desktopReadyFile`"",
-    "`"$tunnelStatusFile`""
+    "`"$tunnelStatusFile`"",
+    "`"$knownHostsFile`""
   )
   $tunnelProcess = Start-Process `
     -FilePath 'node' `
@@ -374,6 +406,7 @@ try {
     VoxlProcessId = $voxlProcess.Id
     BrowserProfileDirectory = $browserProfileDirectory
     TunnelStatusFile = $tunnelStatusFile
+    KnownHostsFile = $knownHostsFile
   } | ConvertTo-Json | Set-Content -LiteralPath $processStateFile -Encoding utf8
 
   Write-Host "Desktop URL: $tunnelUrl"

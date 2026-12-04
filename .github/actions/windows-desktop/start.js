@@ -7,26 +7,44 @@ const port = 8090;
 const tunnelUrlFile = process.argv[4];
 const desktopReadyFile = process.argv[5];
 const tunnelStatusFile = process.argv[6];
+const knownHostsFile = process.argv[7];
 let stoppingNormally = false;
 const autoStopAt = Number(process.argv[3]);
 if (!Number.isSafeInteger(autoStopAt)) {
   throw new Error("The desktop auto-stop deadline is missing or invalid.");
 }
-if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile) {
-  throw new Error("The tunnel URL, desktop readiness, and tunnel status file paths are required.");
+if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile || !knownHostsFile) {
+  throw new Error("The tunnel URL, desktop readiness, tunnel status, and SSH known-hosts paths are required.");
 }
 
 let tunnelOutput = "";
 let tunnelUrlWritten = false;
-const cloudflared = spawn(process.argv[2], ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], {
+const ssh = spawn(process.argv[2], [
+  "-T",
+  "-o",
+  "BatchMode=yes",
+  "-o",
+  "ExitOnForwardFailure=yes",
+  "-o",
+  "ServerAliveInterval=30",
+  "-o",
+  "ServerAliveCountMax=3",
+  "-o",
+  "StrictHostKeyChecking=yes",
+  "-o",
+  `UserKnownHostsFile=${knownHostsFile.replaceAll("\\", "/")}`,
+  "-R",
+  `80:127.0.0.1:${port}`,
+  "nokey@localhost.run",
+], {
   stdio: ["ignore", "pipe", "pipe"],
 });
-for (const stream of [cloudflared.stdout, cloudflared.stderr]) {
+for (const stream of [ssh.stdout, ssh.stderr]) {
   stream.on("data", (chunk) => {
     const text = chunk.toString();
     process.stdout.write(text);
     tunnelOutput = (tunnelOutput + text).slice(-4096);
-    const match = tunnelOutput.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+    const match = tunnelOutput.match(/https:\/\/[a-z0-9-]+\.lhr\.life\b/i);
     if (match && !tunnelUrlWritten) {
       fs.writeFileSync(tunnelUrlFile, match[0], { flag: "wx" });
       tunnelUrlWritten = true;
@@ -36,7 +54,7 @@ for (const stream of [cloudflared.stdout, cloudflared.stderr]) {
 const autoStopTimer = setTimeout(() => {
   console.log("Automatically stopping the desktop session so its files can be saved.");
   stoppingNormally = true;
-  cloudflared.kill();
+  ssh.kill();
 }, Math.max(0, autoStopAt - Date.now()));
 
 const server = http.createServer((request, response) => {
@@ -44,7 +62,7 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     response.end("Stopping the Windows desktop session.");
     stoppingNormally = true;
-    cloudflared.kill();
+    ssh.kill();
     return;
   }
 
@@ -89,12 +107,12 @@ server.on("upgrade", (request, client, head) => {
 
 server.listen(port, "127.0.0.1");
 
-cloudflared.on("error", (error) => {
-  console.error(`Could not start cloudflared: ${error.message}`);
+ssh.on("error", (error) => {
+  console.error(`Could not start the localhost.run SSH tunnel: ${error.message}`);
   clearTimeout(autoStopTimer);
   server.close(() => process.exit(1));
 });
-cloudflared.on("exit", (code) => {
+ssh.on("exit", (code) => {
   clearTimeout(autoStopTimer);
   const exitCode = stoppingNormally ? 0 : (code ?? 0);
   fs.writeFileSync(tunnelStatusFile, String(exitCode));
@@ -102,5 +120,5 @@ cloudflared.on("exit", (code) => {
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => cloudflared.kill());
+  process.on(signal, () => ssh.kill());
 }
