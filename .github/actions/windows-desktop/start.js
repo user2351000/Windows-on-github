@@ -18,7 +18,9 @@ if (!tunnelUrlFile || !desktopReadyFile || !tunnelStatusFile || !knownHostsFile 
   throw new Error("The tunnel URL, desktop readiness, tunnel status, SSH known-hosts, and tunnel diagnostic paths are required.");
 }
 
-let tunnelOutput = "";
+let tunnelStdout = "";
+let tunnelStderr = "";
+let tunnelDiagnostic = "";
 let tunnelUrlWritten = false;
 const ssh = spawn(process.argv[2], [
   "-T",
@@ -45,14 +47,24 @@ const ssh = spawn(process.argv[2], [
 });
 for (const stream of [ssh.stdout, ssh.stderr]) {
   stream.on("data", (chunk) => {
-    const text = chunk.toString();
-    tunnelOutput = (tunnelOutput + text).slice(-4096);
-    fs.writeFileSync(tunnelDiagnosticFile, tunnelOutput);
-    const match = tunnelOutput.match(/https:\/\/(?:[a-z0-9-]+\.)+lhr\.life\b/i);
+    const text = chunk.toString()
+      .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "")
+      .replace(/\x1B\][^\x07]*(?:\x07|\x1B\\)/g, "")
+      .replace(/\r/g, "\n")
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+    if (stream === ssh.stdout) {
+      tunnelStdout = (tunnelStdout + text).slice(-4096);
+    } else {
+      tunnelStderr = (tunnelStderr + text).slice(-4096);
+    }
+    const streamOutput = stream === ssh.stdout ? tunnelStdout : tunnelStderr;
+    const match = streamOutput.match(/https:\/\/(?:[a-z0-9-]+\.)+lhr\.life\b/i);
     if (match && !tunnelUrlWritten) {
       fs.writeFileSync(tunnelUrlFile, match[0], { flag: "wx" });
       tunnelUrlWritten = true;
     }
+    tunnelDiagnostic = (tunnelDiagnostic + text).slice(-4096);
+    fs.writeFileSync(tunnelDiagnosticFile, tunnelDiagnostic);
   });
 }
 const autoStopTimer = setTimeout(() => {
